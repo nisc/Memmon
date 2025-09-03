@@ -37,9 +37,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 			}
 		}
 		self.statusItem.menu = NSMenu(title: "")
-		self.statusItem.menu!.addItem(withTitle: "Memmon (v1.5)", action: nil, keyEquivalent: "")
-		self.statusItem.menu!.addItem(withTitle: "Hide Status Icon", action: #selector(self.enableInvisbleMode), keyEquivalent: "")
-		self.statusItem.menu!.addItem(withTitle: "Quit", action: #selector(NSApp.terminate), keyEquivalent: "q")
+		self.statusItem.menu?.addItem(withTitle: "Memmon (v1.5)", action: nil, keyEquivalent: "")
+		self.statusItem.menu?.addItem(withTitle: "Hide Status Icon", action: #selector(self.enableInvisbleMode), keyEquivalent: "")
+		self.statusItem.menu?.addItem(withTitle: "Quit", action: #selector(NSApp.terminate), keyEquivalent: "q")
 	}
 
 	@objc func enableInvisbleMode() {
@@ -54,13 +54,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 			self.restoreState()
 		}
 	}
-	
+
 	private func getWinIds(allSpaces: Bool = false) -> [WinNum] {
 		NSWindow.windowNumbers(options: allSpaces ? [.allApplications, .allSpaces] : .allApplications)?.map{ $0.intValue } ?? []
 	}
-	
+
 	// MARK: - Save State (CGWindow) -
-	
+
 	private func saveState() {
 		self.spacesNeedRestore = Set(self.spacesAll)
 		if self.state[self.numScreens] == nil {
@@ -72,7 +72,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 			let isCurrent = kNum == self.numScreens
 			var tmp_state: WinConf = [:]
 			for (n_app, n_windows) in newState {
-				if let old_windows = self.state[kNum]![n_app] {
+				if let old_windows = self.state[kNum]?[n_app] {
 					var win_arr: [WinPos] = []
 					for n_win in n_windows {
 						// In theory, every space that was visited, was also restored.
@@ -94,40 +94,33 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 			self.state[kNum] = tmp_state
 		}
 	}
-	
+
 	private func getState() -> WinConf {
 		let allWinNums = self.getWinIds(allSpaces: true).filter { !self.spacesAll.contains($0) }
 		var state: WinConf = [:]
-		let windowList = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as NSArray? as? [[String: AnyObject]]
-		
-		for entry in windowList! {
-			// let owner = entry[kCGWindowOwnerName as String] as! String
-			if entry[kCGWindowLayer as String] as! CGWindowLevel != kCGNormalWindowLevel {
-				continue
-			}
-			let winNum = entry[kCGWindowNumber as String] as! WinNum
-			guard let insIdx = allWinNums.firstIndex(of: winNum) else {
-				continue
-			}
-			let pid = entry[kCGWindowOwnerPID as String] as! AppPID
-			let b = entry[kCGWindowBounds as String] as! [String: Int]
-			let bounds = CGRect(x: b["X"]!, y: b["Y"]!, width: b["Width"]!, height: b["Height"]!)
-			if (state[pid] == nil) {
+		guard let windowList = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as NSArray? as? [[String: AnyObject]] else { return state }
+
+		for entry in windowList {
+			guard let layer = entry[kCGWindowLayer as String] as? CGWindowLevel, layer == kCGNormalWindowLevel,
+				  let winNum = entry[kCGWindowNumber as String] as? WinNum, let insIdx = allWinNums.firstIndex(of: winNum),
+				  let pid = entry[kCGWindowOwnerPID as String] as? AppPID else { continue }
+			let b = entry[kCGWindowBounds as String] as? [String: Int] ?? [:]
+			let bounds = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 100, height: b["Height"] ?? 100)
+			if state[pid] == nil {
 				state[pid] = [(winNum, bounds)]
 			} else {
-				// allWinNums is sorted by recent activity, windowList is not. Keep order while appending.
-				if let idx = state[pid]!.firstIndex(where: { insIdx < allWinNums.firstIndex(of: $0.0)! }) {
-					state[pid]!.insert((winNum, bounds), at: idx)
+				if let idx = state[pid]?.firstIndex(where: { insIdx < allWinNums.firstIndex(of: $0.0) ?? 0 }) {
+					state[pid]?.insert((winNum, bounds), at: idx)
 				} else {
-					state[pid]!.append((winNum, bounds))
+					state[pid]?.append((winNum, bounds))
 				}
 			}
 		}
 		return state
 	}
-	
+
 	// MARK: - Restore State (AXUIElement) -
-	
+
 	private func restoreState() {
 		if let space = currentSpace(), self.spacesNeedRestore.contains(space) {
 			self.spacesNeedRestore.remove(space)
@@ -138,21 +131,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 			}
 		}
 	}
-	
+
 	private func setWindowSizes(_ pid: pid_t, _ sizes: [WinPos]) {
 		guard sizes.count > 0 else { return }
 		let win = self.axWinList(pid)
 		guard win.count == sizes.count else { return }
 		for i in 0 ..< win.count {
 			var pt = sizes[i].1
-			if pt.isEmpty { continue }  // filter dummy elements
-			let origin = AXValueCreate(AXValueType(rawValue: kAXValueCGPointType)!, &pt.origin)!
-			let size = AXValueCreate(AXValueType(rawValue: kAXValueCGSizeType)!, &pt.size)!
+			if pt.isEmpty { continue }
+			guard let pointType = AXValueType(rawValue: kAXValueCGPointType), let sizeType = AXValueType(rawValue: kAXValueCGSizeType),
+				  let origin = AXValueCreate(pointType, &pt.origin), let size = AXValueCreate(sizeType, &pt.size) else { continue }
 			AXUIElementSetAttributeValue(win[i], kAXPositionAttribute as CFString, origin);
 			AXUIElementSetAttributeValue(win[i], kAXSizeAttribute as CFString, size);
 		}
 	}
-	
+
 	private func axWinList(_ pid: pid_t) -> [AXUIElement] {
 		let appRef = AXUIElementCreateApplication(pid)
 		var value: CFTypeRef?
@@ -210,7 +203,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 extension NSImage {
 	static var statusIconDots: NSImage {
 		let img = NSImage.init(size: .init(width: 20, height: 20), flipped: true) {
-			let ctx = NSGraphicsContext.current!.cgContext
+			guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
 			let w = $0.width
 			let h = $0.height
 			let sw = 0.025 * w  // stroke width
@@ -228,7 +221,7 @@ extension NSImage {
 
 	static var statusIconMonitor: NSImage {
 		let img = NSImage.init(size: .init(width: 21, height: 14), flipped: true) {
-			let ctx = NSGraphicsContext.current!.cgContext
+			guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
 			let w = $0.width
 			let h = $0.height
 			let ssw = 0.025 * w  // small stroke width
